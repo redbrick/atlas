@@ -26,24 +26,20 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set environment slug
-        id: set-slug
+      - name: Render review job
         run: |
-          # Remove invalid characters from ENVIRONMENT_SLUG
-          ENVIRONMENT_SLUG=$(echo "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]//g' | sed 's/^-*//; s/-*$//')
-          echo "Using environment slug: $ENVIRONMENT_SLUG"
-          echo "ENVIRONMENT_SLUG=$ENVIRONMENT_SLUG" >> $GITHUB_ENV
-
-      - name: Deploy review job
-        uses: docker://hashicorp/levant:0.3
+          slug=$(echo "${{ github.ref_name }}" | sed 's/[^a-zA-Z0-9-]/-/g')
+          sed \
+            -e "s/\[\[\.environment_slug\]\]/${slug}/g" \
+            -e "s/\[\[\.git_sha\]\]/${{ github.sha }}/g" \
+            ./.github/deploy/review.hcl > ./.github/deploy/review.rendered.hcl
+      - name: Deploy review
+        uses: docker://hashicorp/nomad:1.10.4
         with:
           args: >-
-            deploy
-            -var=git_sha=${{ github.sha }}
-            -var=environment_slug=${{ env.ENVIRONMENT_SLUG }}
+            job run
             -address=http://nomad.service.consul:4646
-            ./.github/deploy/review.hcl
+            ./.github/deploy/review.rendered.hcl
 
       - name: Comment the review URL
         uses: actions/github-script@v6
@@ -90,10 +86,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Deploy production
-        uses: docker://hashicorp/levant:0.3
+        uses: docker://hashicorp/nomad:1.10.4
         with:
           args: >-
-            deploy
+            job run
             -var=git_sha=${{ github.sha }}
             -address=http://nomad.service.consul:4646
             ./.github/deploy/production.hcl
