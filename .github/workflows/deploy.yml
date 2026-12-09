@@ -26,29 +26,46 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-
-      - name: Set environment slug
-        id: set-slug
+      - name: Render review job
+        id: render_review
         run: |
-          # Remove invalid characters from ENVIRONMENT_SLUG
-          ENVIRONMENT_SLUG=$(echo "$GITHUB_REF_NAME" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]//g' | sed 's/^-*//; s/-*$//')
-          echo "Using environment slug: $ENVIRONMENT_SLUG"
-          echo "ENVIRONMENT_SLUG=$ENVIRONMENT_SLUG" >> $GITHUB_ENV
+          slug=$(echo "${{ github.ref_name }}" | sed 's/[^a-zA-Z0-9-]/-/g')
+          echo "environment_slug=$slug" >> "$GITHUB_OUTPUT"
+          sed \
+            -e "s/\[\[\.environment_slug\]\]/${slug}/g" \
+            -e "s/\[\[\.git_sha\]\]/${{ github.sha }}/g" \
+            ./.github/deploy/review.hcl > ./.github/deploy/review.rendered.hcl
 
-      - name: Deploy review job
-        uses: docker://hashicorp/levant:0.3
+      - name: Resolve Nomad address
+        id: nomad
+        env:
+          CONSUL_HTTP_ADDR: http://127.0.0.1:8500
+          CONSUL_HTTP_TOKEN: ${{ secrets.CONSUL_DISCOVERY_TOKEN }}
+        run: |
+          NOMAD_IP=$(curl -fsS -H "X-Consul-Token: $CONSUL_HTTP_TOKEN" \
+            "$CONSUL_HTTP_ADDR/v1/health/service/nomad?passing=true&tag=http" \
+            | jq -r '.[0].Node.Address // empty')
+
+          if [ -z "$NOMAD_IP" ]; then
+            echo "Error: No healthy Nomad HTTP servers found" >&2
+            exit 1
+          fi
+
+          echo "::add-mask::$NOMAD_IP"
+          echo "url=http://${NOMAD_IP}:4646" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy review
+        uses: docker://hashicorp/nomad:1.10.4
         with:
           args: >-
-            deploy
-            -var=git_sha=${{ github.sha }}
-            -var=environment_slug=${{ env.ENVIRONMENT_SLUG }}
-            -address=http://nomad.service.consul:4646
-            ./.github/deploy/review.hcl
+            job run
+            -address=${{ steps.nomad.outputs.url }}
+            ./.github/deploy/review.rendered.hcl
 
       - name: Comment the review URL
         uses: actions/github-script@v6
         env:
-          ENVIRONMENT_SLUG: ${{ env.ENVIRONMENT_SLUG }}
+          ENVIRONMENT_SLUG: ${{ steps.render_review.outputs.environment_slug }}
         with:
           script: |
             const branchName = process.env.GITHUB_REF_NAME.replace(/^refs\/heads\//, '');
@@ -77,8 +94,25 @@ jobs:
     if: github.event_name == 'pull_request'
     timeout-minutes: 60
     steps:
-      - run: nomad status -address=http://nomad.service.consul:4646
-      - run: nomad job stop -address=http://nomad.service.consul:4646 -purge atlas-review-${GITHUB_HEAD_REF}
+      - name: Resolve Nomad address
+        env:
+          CONSUL_HTTP_ADDR: http://172.17.0.1:8500
+          CONSUL_HTTP_TOKEN: ${{ secrets.CONSUL_DISCOVERY_TOKEN }}
+        run: |
+          NOMAD_IP=$(wget -qO- --header="X-Consul-Token: $CONSUL_HTTP_TOKEN" \
+            "$CONSUL_HTTP_ADDR/v1/health/service/nomad?passing=true&tag=http" \
+            | grep -o '"Address":"10\.[^"]*"' | head -n1 | cut -d'"' -f4)
+
+          if [ -z "$NOMAD_IP" ]; then
+            echo "Error: No healthy Nomad HTTP servers found" >&2
+            exit 1
+          fi
+
+          echo "::add-mask::$NOMAD_IP"
+          echo "NOMAD_ADDR=http://${NOMAD_IP}:4646" >> "$GITHUB_ENV"
+
+      - run: nomad status
+      - run: nomad job stop -purge "atlas-review-${GITHUB_HEAD_REF}"
 
   deploy_prod:
     needs:
@@ -89,11 +123,28 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - name: Resolve Nomad address
+        id: nomad
+        env:
+          CONSUL_HTTP_ADDR: http://127.0.0.1:8500
+          CONSUL_HTTP_TOKEN: ${{ secrets.CONSUL_DISCOVERY_TOKEN }}
+        run: |
+          NOMAD_IP=$(curl -fsS -H "X-Consul-Token: $CONSUL_HTTP_TOKEN" \
+            "$CONSUL_HTTP_ADDR/v1/health/service/nomad?passing=true&tag=http" \
+            | jq -r '.[0].Node.Address // empty')
+
+          if [ -z "$NOMAD_IP" ]; then
+            echo "Error: No healthy Nomad HTTP servers found" >&2
+            exit 1
+          fi
+
+          echo "::add-mask::$NOMAD_IP"
+          echo "url=http://${NOMAD_IP}:4646" >> "$GITHUB_OUTPUT"
       - name: Deploy production
-        uses: docker://hashicorp/levant:0.3
+        uses: docker://hashicorp/nomad:1.10.4
         with:
           args: >-
-            deploy
+            job run
             -var=git_sha=${{ github.sha }}
-            -address=http://nomad.service.consul:4646
+            -address=${{ steps.nomad.outputs.url }}
             ./.github/deploy/production.hcl
