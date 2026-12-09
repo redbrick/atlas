@@ -26,9 +26,11 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        id: render_review
       - name: Render review job
         run: |
           slug=$(echo "${{ github.ref_name }}" | sed 's/[^a-zA-Z0-9-]/-/g')
+          echo "environment_slug=$slug" >> "$GITHUB_OUTPUT"
           sed \
             -e "s/\[\[\.environment_slug\]\]/${slug}/g" \
             -e "s/\[\[\.git_sha\]\]/${{ github.sha }}/g" \
@@ -63,7 +65,7 @@ jobs:
       - name: Comment the review URL
         uses: actions/github-script@v6
         env:
-          ENVIRONMENT_SLUG: ${{ env.ENVIRONMENT_SLUG }}
+          ENVIRONMENT_SLUG: ${{ steps.render_review.outputs.environment_slug }}
         with:
           script: |
             const branchName = process.env.GITHUB_REF_NAME.replace(/^refs\/heads\//, '');
