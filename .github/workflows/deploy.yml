@@ -26,8 +26,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-        id: render_review
       - name: Render review job
+        id: render_review
         run: |
           slug=$(echo "${{ github.ref_name }}" | sed 's/[^a-zA-Z0-9-]/-/g')
           echo "environment_slug=$slug" >> "$GITHUB_OUTPUT"
