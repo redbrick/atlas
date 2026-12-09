@@ -101,7 +101,6 @@ jobs:
         run: |
           NOMAD_IP=$(wget -qO- --header="X-Consul-Token: $CONSUL_HTTP_TOKEN" \
             "$CONSUL_HTTP_ADDR/v1/health/service/nomad?passing=true&tag=http" \
-
             | grep -o '"Address":"10\.[^"]*"' | head -n1 | cut -d'"' -f4)
 
           if [ -z "$NOMAD_IP" ]; then

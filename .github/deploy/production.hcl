@@ -1,9 +1,13 @@
+variable "git_sha" {
+  type = string
+}
+
 job "atlas" {
   datacenters = ["aperture"]
   type        = "service"
 
   meta {
-    git-sha = "[[.git_sha]]"
+    git_sha = var.git_sha
   }
 
   group "atlas-web" {
